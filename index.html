@@ -1,0 +1,386 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AU-DELÀ DE L'IMAGINATION</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#08111f;color:#f5f5f5;font-family:Arial,sans-serif}
+header{padding:28px 15px;text-align:center;background:#101d31;border-bottom:2px solid #d6aa45}
+header h1{color:#e9bd58;margin:0;font-size:26px}
+header p{color:#ccc}
+nav{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;padding:15px}
+button,.btn{background:#d6aa45;color:#101522;border:0;padding:11px 16px;border-radius:6px;font-weight:bold;cursor:pointer}
+button:hover{opacity:.85}
+input,textarea,select{width:100%;padding:12px;margin:7px 0;background:#15243a;border:1px solid #40516a;color:white;border-radius:6px}
+main{max-width:1100px;margin:auto;padding:18px}
+h2{color:#e9bd58}
+#posts{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}
+.post{background:#142238;border:1px solid #34445c;border-radius:10px;overflow:hidden}
+.post img,.post video{width:100%;max-height:240px;object-fit:cover}
+.post-content{padding:15px}
+.post h3{color:#f0c45e}
+.post p{color:#ddd;line-height:1.5}
+.post button{margin:4px}
+.panel{background:#142238;padding:18px;border-radius:10px;margin:20px 0}
+.hidden{display:none}
+#message{padding:10px;color:#f0c45e}
+.category{margin:5px}
+footer{text-align:center;padding:25px;color:#aaa;border-top:1px solid #34445c;margin-top:40px}
+a{color:#e9bd58}
+</style>
+</head>
+<body>
+
+<header>
+<h1>AU-DELÀ DE L'IMAGINATION</h1>
+<p>Actualités, histoires, vidéos et découvertes</p>
+</header>
+
+<nav>
+<button onclick="showAll()">Accueil</button>
+<button onclick="filterPosts('actualites')">Actualités</button>
+<button onclick="filterPosts('histoires')">Histoires</button>
+<button onclick="filterPosts('videos')">Vidéos</button>
+<button onclick="openLogin()">Administration</button>
+</nav>
+
+<main>
+<h2>Nos publications</h2>
+<input id="search" placeholder="Rechercher une publication..." oninput="searchPosts()">
+<div id="posts">Chargement des publications...</div>
+
+<section id="loginPanel" class="panel hidden">
+<h2>Connexion administrateur</h2>
+<input id="email" type="email" placeholder="Adresse e-mail">
+<input id="password" type="password" placeholder="Mot de passe">
+<button onclick="login()">Se connecter</button>
+<button onclick="closeLogin()">Fermer</button>
+<p id="loginMessage"></p>
+</section>
+
+<section id="adminPanel" class="panel hidden">
+<h2>Administration du site</h2>
+<p>Connecté en tant qu'administrateur.</p>
+<button onclick="logout()">Déconnexion</button>
+
+<h2>Créer une publication</h2>
+<input id="title" placeholder="Titre de la publication">
+<textarea id="description" placeholder="Courte description"></textarea>
+<textarea id="content" placeholder="Contenu complet de l'article"></textarea>
+
+<select id="category">
+<option value="actualites">Actualités</option>
+<option value="histoires">Histoires</option>
+<option value="videos">Vidéos</option>
+<option value="divertissement">Divertissement</option>
+</select>
+
+<select id="mediaType">
+<option value="article">Article sans média</option>
+<option value="image">Image</option>
+<option value="video">Vidéo</option>
+</select>
+
+<input id="mediaFile" type="file" accept="image/*,video/*">
+<button onclick="publishPost()">Publier</button>
+<p id="adminMessage"></p>
+</section>
+</main>
+
+<footer>
+<p>© 2026 AU-DELÀ DE L'IMAGINATION</p>
+<p>Un monde d'idées et de créativité.</p>
+</footer>
+
+<script>
+const SUPABASE_URL = "https://natrngazoqrhfqrmnzpc.supabase.co";
+const SUPABASE_KEY = "sb_publishable__mSW4WOOY3a7MP7eWsTIEw_KncJGm5x";
+const ADMIN_USER_ID = "1f9f54c4-9557-4e74-af59-4326d2174cd6";
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let allPosts = [];
+let currentUser = null;
+
+function escapeHTML(value){
+ return String(value || "").replace(/[&<>"']/g, c => ({
+ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"
+ }[c]));
+}
+
+function showAll(){
+ renderPosts(allPosts);
+}
+
+function filterPosts(category){
+ const filtered = allPosts.filter(p => p.category === category);
+ renderPosts(filtered);
+}
+
+function searchPosts(){
+ const term = document.getElementById("search").value.toLowerCase();
+ renderPosts(allPosts.filter(p =>
+ (p.title || "").toLowerCase().includes(term) ||
+ (p.description || "").toLowerCase().includes(term) ||
+ (p.content || "").toLowerCase().includes(term)
+ ));
+}
+
+async function fetchPosts(){
+ const {data,error} = await db
+ .from("posts")
+ .select("id,title,description,content,category,media_url,media_path,media_type,created_at")
+ .eq("status","published")
+ .order("created_at",{ascending:false});
+
+ if(error){
+  document.getElementById("posts").textContent = "Erreur de chargement des publications.";
+  console.error(error);
+  return;
+ }
+ allPosts = data || [];
+ renderPosts(allPosts);
+}
+
+function renderPosts(posts){
+ const container = document.getElementById("posts");
+ container.innerHTML = "";
+
+ if(!posts.length){
+  container.textContent = "Aucune publication pour le moment.";
+  return;
+ }
+
+ posts.forEach(p=>{
+  const card = document.createElement("article");
+  card.className = "post";
+
+  let media = "";
+  if(p.media_url && p.media_type === "image"){
+   media = `<img src="${escapeHTML(p.media_url)}" alt="">`;
+  }else if(p.media_url && p.media_type === "video"){
+   media = `<video src="${escapeHTML(p.media_url)}" controls playsinline></video>`;
+  }
+
+  card.innerHTML = `
+   ${media}
+   <div class="post-content">
+    <h3>${escapeHTML(p.title)}</h3>
+    <p>${escapeHTML(p.description)}</p>
+    <small>${escapeHTML(p.category)}</small>
+    <p>${escapeHTML(p.content)}</p>
+    ${currentUser && currentUser.id === ADMIN_USER_ID ? `
+     <button onclick="editPost('${p.id}')">Modifier</button>
+     <button onclick="deletePost('${p.id}')">Supprimer</button>
+    ` : ""}
+   </div>
+  `;
+  container.appendChild(card);
+ });
+}
+
+function openLogin(){
+ document.getElementById("loginPanel").classList.remove("hidden");
+}
+
+function closeLogin(){
+ document.getElementById("loginPanel").classList.add("hidden");
+}
+
+async function login(){
+ const email = document.getElementById("email").value.trim();
+ const password = document.getElementById("password").value;
+ const msg = document.getElementById("loginMessage");
+
+ if(!email || !password){
+  msg.textContent = "Remplis ton adresse e-mail et ton mot de passe.";
+  return;
+ }
+
+ msg.textContent = "Connexion en cours...";
+
+ const {data,error} = await db.auth.signInWithPassword({email,password});
+
+ if(error){
+  msg.textContent = "Erreur : " + error.message;
+  return;
+ }
+
+ if(data.user.id !== ADMIN_USER_ID){
+  await db.auth.signOut();
+  msg.textContent = "Accès refusé : compte non autorisé.";
+  return;
+ }
+
+ currentUser = data.user;
+ document.getElementById("adminPanel").classList.remove("hidden");
+ document.getElementById("loginPanel").classList.add("hidden");
+ await fetchPosts();
+}
+
+async function logout(){
+ await db.auth.signOut();
+ currentUser = null;
+ document.getElementById("adminPanel").classList.add("hidden");
+ await fetchPosts();
+}
+
+async function publishPost(){
+ const msg = document.getElementById("adminMessage");
+ const title = document.getElementById("title").value.trim();
+ const description = document.getElementById("description").value.trim();
+ const content = document.getElementById("content").value.trim();
+ const category = document.getElementById("category").value;
+ const mediaType = document.getElementById("mediaType").value;
+ const file = document.getElementById("mediaFile").files[0];
+
+ if(!currentUser || currentUser.id !== ADMIN_USER_ID){
+  msg.textContent = "Connecte-toi comme administrateur.";
+  return;
+ }
+
+ if(!title){
+  msg.textContent = "Le titre est obligatoire.";
+  return;
+ }
+
+ msg.textContent = "Publication en cours...";
+
+ let mediaUrl = null;
+ let mediaPath = null;
+
+ if(mediaType !== "article"){
+  if(!file){
+   msg.textContent = "Choisis une image ou une vidéo.";
+   return;
+  }
+
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+  mediaPath = ADMIN_USER_ID + "/" + Date.now() + "_" + safeName;
+
+  const {error:uploadError} = await db.storage
+   .from("media")
+   .upload(mediaPath,file,{upsert:false});
+
+  if(uploadError){
+   msg.textContent = "Erreur d'envoi du média : " + uploadError.message;
+   return;
+  }
+
+  const {data:urlData} = db.storage.from("media").getPublicUrl(mediaPath);
+  mediaUrl = urlData.publicUrl;
+ }
+
+ const {error} = await db.from("posts").insert({
+  title,
+  slug: title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"") + "-" + Date.now(),
+  description,
+  content,
+  category,
+  media_url: mediaUrl,
+  media_path: mediaPath,
+  media_type: mediaType,
+  status: "published",
+  author_id: currentUser.id,
+  published_at: new Date().toISOString()
+ });
+
+ if(error){
+  if(mediaPath){
+   await db.storage.from("media").remove([mediaPath]);
+  }
+  msg.textContent = "Erreur : " + error.message;
+  return;
+ }
+
+ msg.textContent = "Publication ajoutée avec succès !";
+ document.getElementById("title").value = "";
+ document.getElementById("description").value = "";
+ document.getElementById("content").value = "";
+ document.getElementById("mediaFile").value = "";
+ await fetchPosts();
+}
+
+async function deletePost(id){
+ if(!currentUser || currentUser.id !== ADMIN_USER_ID) return;
+ if(!confirm("Veux-tu vraiment supprimer cette publication ?")) return;
+
+ const post = allPosts.find(p=>p.id===id);
+ const {error} = await db.from("posts").delete().eq("id",id);
+
+ if(error){
+  alert("Erreur : " + error.message);
+  return;
+ }
+
+ if(post && post.media_path){
+  const {error:storageError} = await db.storage.from("media").remove([post.media_path]);
+  if(storageError) console.error(storageError);
+ }
+
+ await fetchPosts();
+}
+
+async function editPost(id){
+ if(!currentUser || currentUser.id !== ADMIN_USER_ID) return;
+
+ const post = allPosts.find(p=>p.id===id);
+ if(!post) return;
+
+ const title = prompt("Nouveau titre :",post.title);
+ if(title === null) return;
+
+ const description = prompt("Nouvelle description :",post.description || "");
+ if(description === null) return;
+
+ const content = prompt("Nouveau contenu :",post.content || "");
+ if(content === null) return;
+
+ const {error} = await db.from("posts").update({
+  title,
+  description,
+  content,
+  updated_at:new Date().toISOString()
+ }).eq("id",id);
+
+ if(error){
+  alert("Erreur : " + error.message);
+  return;
+ }
+
+ alert("Publication modifiée !");
+ await fetchPosts();
+}
+
+async function checkSession(){
+ const {data} = await db.auth.getSession();
+ const user = data.session?.user;
+
+ if(user && user.id === ADMIN_USER_ID){
+  currentUser = user;
+  document.getElementById("adminPanel").classList.remove("hidden");
+ }else{
+  currentUser = null;
+  if(user) await db.auth.signOut();
+ }
+
+ await fetchPosts();
+}
+
+db.auth.onAuthStateChange((event,session)=>{
+ if(event === "SIGNED_OUT"){
+  currentUser = null;
+  document.getElementById("adminPanel").classList.add("hidden");
+  fetchPosts();
+ }
+});
+
+checkSession();
+</script>
+</body>
+  </html>
+  
